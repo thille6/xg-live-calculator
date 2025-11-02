@@ -422,7 +422,11 @@
       resEl.innerHTML = `
         <h4>🧠 Modell-xG (resten)</h4>
         <p>Hemma: <b>${lambdaHome.toFixed(2)}</b> (live: ${homeLiveLambda.toFixed(2)})</p>
+        <p style="margin-left: 1rem; font-size: 0.85rem;">- Öppet spel: ${homeLiveOpenRest.toFixed(2)}</p>
+        <p style="margin-left: 1rem; font-size: 0.85rem;">- Fasta lägen: ${homeLiveSetRest.toFixed(2)}</p>
         <p>Borta: <b>${lambdaAway.toFixed(2)}</b> (live: ${awayLiveLambda.toFixed(2)})</p>
+        <p style="margin-left: 1rem; font-size: 0.85rem;">- Öppet spel: ${awayLiveOpenRest.toFixed(2)}</p>
+        <p style="margin-left: 1rem; font-size: 0.85rem;">- Fasta lägen: ${awayLiveSetRest.toFixed(2)}</p>
         <h4>📊 1X2 (fair)</h4>
         <p>1: ${odd(p1)} (${(p1*100).toFixed(1)}%) ${k1 && k1.stake>0 ? `<br><span class="muted">Kelly: ${k1.stake.toFixed(0)} kr (edge ${k1.edge.toFixed(2)}%)</span>` : ""}</p>
         <p>X: ${odd(pX)} (${(pX*100).toFixed(1)}%) ${kX && kX.stake>0 ? `<br><span class="muted">Kelly: ${kX.stake.toFixed(0)} kr (edge ${kX.edge.toFixed(2)}%)</span>` : ""}</p>
