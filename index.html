@@ -1,0 +1,462 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+  <meta charset="UTF-8" />
+  <title>Live xG-kalkylator – flera matcher</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <style>
+    :root {
+      --bg: #fdf2f8; /* Light pink background */
+      --card: #ffffff; /* White cards */
+      --border: rgba(236, 72, 153, 0.2); /* Light pink border */
+      --text: #4a044e; /* Dark purple text */
+      --muted: #9d17bd; /* Muted purple text */
+      --accent: #ec4899; /* Pink accent color */
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 1rem 1rem 3rem;
+    }
+    h1 { margin-bottom: .5rem; }
+    .top {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 1rem;
+      margin-bottom: 1rem;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: .75rem;
+      padding: .75rem 1rem;
+      box-shadow: 0 4px 6px rgba(236, 72, 153, 0.1); /* Light pink shadow */
+    }
+    .global-card {
+      flex: 1 1 240px;
+      min-width: 240px;
+    }
+    label {
+      display: block;
+      font-size: .7rem;
+      margin-top: .35rem;
+      color: var(--muted); /* Use muted color for labels */
+    }
+    input {
+      width: 100%;
+      padding: .35rem .4rem;
+      background: #fdf2f8; /* Light pink input background */
+      border: 1px solid rgba(236, 72, 153, 0.3); /* Pink border */
+      border-radius: .4rem;
+      color: var(--text);
+    }
+    button {
+      background: var(--accent);
+      border: none;
+      padding: .45rem .8rem;
+      border-radius: .4rem;
+      font-weight: 600;
+      cursor: pointer;
+      color: white; /* White text on buttons */
+    }
+    .muted {
+      color: var(--muted);
+      font-size: .7rem;
+    }
+    #matches {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 1rem;
+    }
+    .match-card {
+      background: var(--card);
+      border: 1px solid rgba(236, 72, 153, 0.15);
+      border-radius: .75rem;
+      padding: .75rem 1rem 1rem;
+      flex: 1 1 330px;
+      min-width: 320px;
+      box-shadow: 0 4px 6px rgba(236, 72, 153, 0.05); /* Light shadow */
+    }
+    .match-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: .35rem;
+    }
+    .remove-btn {
+      background: rgba(236, 72, 153, 0.1);
+      color: #ec4899;
+      border: 1px solid rgba(236, 72, 153, 0.3);
+      padding: .2rem .45rem;
+      border-radius: .3rem;
+      font-size: .65rem;
+      cursor: pointer;
+    }
+    .results {
+      background: #fdf2f8; /* Light pink background */
+      border: 1px solid rgba(236, 72, 153, 0.2);
+      border-radius: .5rem;
+      padding: .5rem .6rem;
+      margin-top: .5rem;
+      font-size: .8rem;
+    }
+    .btn-row {
+      margin-top: .5rem;
+      display: flex;
+      gap: .5rem;
+    }
+    details { margin-top: .5rem; }
+    .pick { margin-bottom: .3rem; }
+    @media (max-width: 768px) {
+      #matches { flex-direction: column; }
+      .match-card { min-width: 100%; }
+    }
+  </style>
+</head>
+<body>
+  <h1>⚡ Live xG-kalkylator (flera matcher)</h1>
+  <p class="muted">Mata in xG öppet + fasta per match. Live-odds, filter, Kelly och titlar är valfria.</p>
+
+  <!-- Global inställningar -->
+  <div class="top">
+    <div class="card global-card">
+      <h3>Globalt</h3>
+      <label>Bankrulle (kr)</label>
+      <input id="bankroll" type="number" value="5000" />
+      <label>Min edge (%)</label>
+      <input id="minEdge" type="number" value="3" />
+      <label>Min stake (% av rulle)</label>
+      <input id="minStakePct" type="number" value="0.5" />
+      <label>Max mål (simuleras)</label>
+      <input id="maxGoals" type="number" value="6" />
+      <div class="btn-row">
+        <button onclick="recalcAll()">Beräkna alla</button>
+        <button onclick="addMatch()">+ Ny match</button>
+      </div>
+      <p class="muted">Filter och rulle gäller alla matcher.</p>
+    </div>
+  </div>
+
+  <!-- Match-kort -->
+  <div id="matches"></div>
+
+  <script>
+    // ===== Helpers =====
+    function num(val){
+      if (typeof val === "string") {
+        val = val.replace(",", "."); // tillåt svenska ','
+      }
+      const n = parseFloat(val);
+      return isNaN(n) ? 0 : n;
+    }
+    function factorial(n){ let r=1; for(let i=2;i<=n;i++) r*=i; return r; }
+    function poisson(k, lambda){ return Math.pow(lambda,k) * Math.exp(-lambda) / factorial(k); }
+    function parsePreMatchXg(str){
+      if (!str) return {home:0, away:0};
+      const parts = str.split("-");
+      if (parts.length !== 2) return {home:0, away:0};
+      return {home: num(parts[0]), away: num(parts[1])};
+    }
+    function lateBoost(min){
+      if (min < 70) return 1;
+      if (min >= 85) return 1.25;
+      return 1 + (min - 70) * ((1.25 - 1) / (85 - 70));
+    }
+    function kellyLight(prob, odds, bankroll){
+      if (!odds || odds <= 1 || prob <= 0 || prob >= 1) return null;
+      const b = odds - 1;
+      const q = 1 - prob;
+      const f = (b * prob - q) / b;   // klassisk Kelly
+      const edgePct = (prob - 1/odds) * 100;
+      if (f <= 0) {
+        return { frac: 0, stake: 0, edge: edgePct };
+      }
+      const lightFrac = f * 0.25;        // Kelly light = 25 %
+      const capped = Math.min(lightFrac, 0.03); // tak 3 %
+      return { frac: capped, stake: bankroll * capped, edge: edgePct };
+    }
+    function explain(lambdaHomeLive, lambdaAwayLive, pUnder25, pOver25, pBTTS, homeGoals, awayGoals){
+      const parts = [];
+      const totalRest = lambdaHomeLive + lambdaAwayLive;
+      if (pUnder25 > 0.5 && totalRest < 1.1) {
+        parts.push("Modellen gillar U2.5 pga låg resterande xG.");
+      }
+      if ((homeGoals !== awayGoals) && totalRest < 1.2) {
+        parts.push("Ledande lag sänker tempot → färre chanser.");
+      }
+      if (pBTTS > 0.48 && totalRest > 1.1) {
+        parts.push("BTTS stärks av att båda lagen har offensivt tempo.");
+      }
+      if (!parts.length) {
+        parts.push("Balansläge: ingen tydlig edge, följ marknaden.");
+      }
+      return parts.join(" ");
+    }
+
+    // ===== UI: flera matchkort =====
+    let matchCounter = 0;
+
+    function addMatch(initial = {}){
+      matchCounter++;
+      const wrap = document.getElementById('matches');
+      const el = document.createElement('div');
+      el.className = 'match-card';
+      el.dataset.matchId = matchCounter;
+      const titleVal = initial.title ?? `Match ${matchCounter}`;
+
+      el.innerHTML = `
+        <div class="match-header">
+          <h3 id="title-${matchCounter}">${titleVal}</h3>
+          <button class="remove-btn" onclick="removeMatch(${matchCounter})">ta bort</button>
+        </div>
+        <label>Titel / matchnamn</label>
+        <input class="matchTitle" type="text" value="${titleVal}" oninput="updateTitle(${matchCounter}, this.value)">
+        <label>Minut</label>
+        <input class="minute" type="number" value="${initial.minute ?? 63}">
+        <div style="display:flex; gap:.5rem;">
+          <div style="flex:1;">
+            <label>Hemma mål</label>
+            <input class="homeGoals" type="number" value="${initial.homeGoals ?? 1}">
+          </div>
+          <div style="flex:1;">
+            <label>Borta mål</label>
+            <input class="awayGoals" type="number" value="${initial.awayGoals ?? 1}">
+          </div>
+        </div>
+        <label>Matchlängd</label>
+        <input class="matchLength" type="number" value="90">
+
+        <h4 style="margin-top:.6rem;">Hemma xG</h4>
+        <label>xG öppet spel</label>
+        <input class="homeXgOpen" type="number" step="0.01" value="${initial.homeXgOpen ?? 0.70}">
+        <label>xG fasta</label>
+        <input class="homeXgSet" type="number" step="0.01" value="${initial.homeXgSet ?? 0.30}">
+
+        <h4 style="margin-top:.6rem;">Borta xG</h4>
+        <label>xG öppet spel</label>
+        <input class="awayXgOpen" type="number" step="0.01" value="${initial.awayXgOpen ?? 0.55}">
+        <label>xG fasta</label>
+        <input class="awayXgSet" type="number" step="0.01" value="${initial.awayXgSet ?? 0.20}">
+
+        <label style="margin-top:.6rem;">Pre-match xG (hemma – borta)</label>
+        <input class="preMatchXg" type="text" value="${initial.preMatchXg ?? '1.4-1.1'}">
+
+        <details>
+          <summary>Live-odds (valfritt)</summary>
+          <label>1</label><input class="odds1" type="number" step="0.01">
+          <label>X</label><input class="oddsX" type="number" step="0.01">
+          <label>2</label><input class="odds2" type="number" step="0.01">
+          <label>Över 2.5</label><input class="oddsOver" type="number" step="0.01">
+          <label>Under 2.5</label><input class="oddsUnder" type="number" step="0.01">
+          <label>BTTS: Ja</label><input class="oddsBTTS" type="number" step="0.01">
+        </details>
+
+        <div class="btn-row">
+          <button onclick="calcMatch(${matchCounter})">Beräkna</button>
+        </div>
+
+        <div class="results" id="results-${matchCounter}">
+          <span class="muted">Ingen beräkning ännu.</span>
+        </div>
+      `;
+      wrap.appendChild(el);
+      calcMatch(matchCounter); // gör en första beräkning
+    }
+
+    function updateTitle(id, val){
+      const h = document.getElementById(`title-${id}`);
+      h.textContent = val && val.trim() ? val : `Match ${id}`;
+    }
+
+    function removeMatch(id){
+      const wrap = document.getElementById('matches');
+      const el = [...wrap.children].find(c => c.dataset.matchId == id);
+      if (el) wrap.removeChild(el);
+    }
+
+    // ===== Beräkning per kort =====
+    function calcMatch(id){
+      const matchEl = [...document.querySelectorAll('.match-card')].find(c => c.dataset.matchId == id);
+      if (!matchEl) return;
+
+      // globala inställningar
+      const bankroll = num(document.getElementById('bankroll').value);
+      const minEdge = num(document.getElementById('minEdge').value);
+      const minStakePct = num(document.getElementById('minStakePct').value);
+      const maxGoals = Math.max(num(document.getElementById('maxGoals').value) || 6, 3);
+
+      // matchspecifiska
+      const minute = num(matchEl.querySelector('.minute').value);
+      const homeGoals = num(matchEl.querySelector('.homeGoals').value);
+      const awayGoals = num(matchEl.querySelector('.awayGoals').value);
+      const matchLength = Math.max(num(matchEl.querySelector('.matchLength').value), 1);
+      const homeXgOpen = num(matchEl.querySelector('.homeXgOpen').value);
+      const homeXgSet  = num(matchEl.querySelector('.homeXgSet').value);
+      const awayXgOpen = num(matchEl.querySelector('.awayXgOpen').value);
+      const awayXgSet  = num(matchEl.querySelector('.awayXgSet').value);
+      const pre = parsePreMatchXg(matchEl.querySelector('.preMatchXg').value);
+
+      const odds1    = num(matchEl.querySelector('.odds1').value);
+      const oddsX    = num(matchEl.querySelector('.oddsX').value);
+      const odds2    = num(matchEl.querySelector('.odds2').value);
+      const oddsOver = num(matchEl.querySelector('.oddsOver').value);
+      const oddsUnder= num(matchEl.querySelector('.oddsUnder').value);
+      const oddsBTTS = num(matchEl.querySelector('.oddsBTTS').value);
+
+      // minst 1 min spelad
+      const minutesPlayed = Math.max(Math.min(minute, matchLength), 1);
+      const minutesLeftRaw = matchLength - minutesPlayed;
+      const minutesLeft = Math.max(minutesLeftRaw, 0);
+      const minutesLeftSafe = Math.max(minutesLeft, 0.0001);
+
+      // live tempo
+      const homeOpenRate = homeXgOpen / minutesPlayed;
+      const homeSetRate  = homeXgSet  / minutesPlayed;
+      const awayOpenRate = awayXgOpen / minutesPlayed;
+      const awaySetRate  = awaySetSet  / minutesPlayed;
+
+      // match state
+      let homeOpenMult = 1, awayOpenMult = 1, homeSetMult = 1, awaySetMult = 1;
+      if (homeGoals > awayGoals) {
+        homeOpenMult = 0.8;
+        awayOpenMult = 1.15;
+        awaySetMult  = 1.05;
+      } else if (awayGoals > homeGoals) {
+        awayOpenMult = 0.8;
+        homeOpenMult = 1.15;
+        homeSetMult  = 1.05;
+      }
+
+      const lb = lateBoost(minute);
+
+      const homeLiveOpenRest = homeOpenRate * minutesLeftSafe * homeOpenMult * lb;
+      const homeLiveSetRest  = homeSetRate  * minutesLeftSafe * homeSetMult;
+      const awayLiveOpenRest = awayOpenRate * minutesLeftSafe * awayOpenMult * lb;
+      const awayLiveSetRest  = awaySetRate  * minutesLeftSafe * awaySetMult;
+
+      const homeLiveLambda = Math.max(homeLiveOpenRest + homeLiveSetRest, 0.0001);
+      const awayLiveLambda = Math.max(awayLiveOpenRest + awayLiveSetRest, 0.0001);
+
+      // regression mot pre
+      const wLive = minutesPlayed / matchLength;
+      const wPre  = 1 - wLive;
+      const homePreRest = pre.home * (minutesLeftSafe / matchLength);
+      const awayPreRest = pre.away * (minutesLeftSafe / matchLength);
+      const lambdaHome = wLive * homeLiveLambda + wPre * homePreRest;
+      const lambdaAway = wLive * awayLiveLambda + wPre * awayPreRest;
+
+      // Poisson
+      const pHome = [], pAway = [];
+      for (let i = 0; i <= maxGoals; i++){
+        pHome[i] = poisson(i, lambdaHome);
+        pAway[i] = poisson(i, lambdaAway);
+      }
+
+      let p1 = 0, pX = 0, p2 = 0, pOver25 = 0, pUnder25 = 0, pBTTS = 0;
+      for (let hg = 0; hg <= maxGoals; hg++){
+        for (let ag = 0; ag <= maxGoals; ag++){
+          const prob = pHome[hg] * pAway[ag];
+          const finalH = homeGoals + hg;
+          const finalA = awayGoals + ag;
+
+          if (finalH > finalA) p1 += prob;
+          else if (finalH === finalA) pX += prob;
+          else p2 += prob;
+
+          const total = finalH + finalA;
+          if (total > 2.5) pOver25 += prob;
+          else pUnder25 += prob;
+
+          if (finalH > 0 && finalA > 0) pBTTS += prob;
+        }
+      }
+
+      function odd(p){ return p > 0 ? (1/p).toFixed(2) : "–"; }
+
+      // Kelly + filter per match
+      const bets = [];
+      const minStakeAbs = bankroll > 0 ? bankroll * (minStakePct / 100) : 0;
+
+      function maybePush(name, k, modelProb, odds){
+        if (!k) return;
+        const edgeOk = (k.edge || 0) >= minEdge;
+        const stakeOk = bankroll > 0 ? k.stake >= minStakeAbs : edgeOk;
+        if (edgeOk && stakeOk) {
+          bets.push({
+            name,
+            edge: k.edge.toFixed(2),
+            stake: k.stake.toFixed(0),
+            odds,
+            prob: (modelProb * 100).toFixed(1)
+          });
+        }
+      }
+
+      const k1     = odds1    ? kellyLight(p1, odds1, bankroll)          : null;
+      const kX     = oddsX    ? kellyLight(pX, oddsX, bankroll)          : null;
+      const k2     = odds2    ? kellyLight(p2, odds2, bankroll)          : null;
+      const kOver  = oddsOver ? kellyLight(pOver25, oddsOver, bankroll)  : null;
+      const kUnder = oddsUnder? kellyLight(pUnder25, oddsUnder, bankroll): null;
+      const kBTTS  = oddsBTTS ? kellyLight(pBTTS, oddsBTTS, bankroll)    : null;
+
+      maybePush("1", k1, p1, odds1);
+      maybePush("X", kX, pX, oddsX);
+      maybePush("2", k2, p2, odds2);
+      maybePush("Över 2.5", kOver, pOver25, oddsOver);
+      maybePush("Under 2.5", kUnder, pUnder25, oddsUnder);
+      maybePush("BTTS: Ja", kBTTS, pBTTS, oddsBTTS);
+
+      const explainText = explain(
+        homeLiveLambda,
+        awayLiveLambda,
+        pUnder25,
+        pOver25,
+        pBTTS,
+        homeGoals,
+        awayGoals
+      );
+
+      const resEl = document.getElementById(`results-${id}`);
+      resEl.innerHTML = `
+        <h4>🧠 Modell-xG (resten)</h4>
+        <p>Hemma: <b>${lambdaHome.toFixed(2)}</b> (live: ${homeLiveLambda.toFixed(2)})</p>
+        <p>Borta: <b>${lambdaAway.toFixed(2)}</b> (live: ${awayLiveLambda.toFixed(2)})</p>
+        <h4>📊 1X2 (fair)</h4>
+        <p>1: ${odd(p1)} (${(p1*100).toFixed(1)}%) ${k1 && k1.stake>0 ? `<br><span class="muted">Kelly: ${k1.stake.toFixed(0)} kr (edge ${k1.edge.toFixed(2)}%)</span>` : ""}</p>
+        <p>X: ${odd(pX)} (${(pX*100).toFixed(1)}%) ${kX && kX.stake>0 ? `<br><span class="muted">Kelly: ${kX.stake.toFixed(0)} kr (edge ${kX.edge.toFixed(2)}%)</span>` : ""}</p>
+        <p>2: ${odd(p2)} (${(p2*100).toFixed(1)}%) ${k2 && k2.stake>0 ? `<br><span class="muted">Kelly: ${k2.stake.toFixed(0)} kr (edge ${k2.edge.toFixed(2)}%)</span>` : ""}</p>
+        <h4>🎯 Mål & BTTS</h4>
+        <p>Över 2.5: ${odd(pOver25)} (${(pOver25*100).toFixed(1)}%) ${kOver && kOver.stake>0 ? `<br><span class="muted">Kelly: ${kOver.stake.toFixed(0)} kr (edge ${kOver.edge.toFixed(2)}%)</span>` : ""}</p>
+        <p>Under 2.5: ${odd(pUnder25)} (${(pUnder25*100).toFixed(1)}%) ${kUnder && kUnder.stake>0 ? `<br><span class="muted">Kelly: ${kUnder.stake.toFixed(0)} kr (edge ${kUnder.edge.toFixed(2)}%)</span>` : ""}</p>
+        <p>BTTS: ${odd(pBTTS)} (${(pBTTS*100).toFixed(1)}%) ${kBTTS && kBTTS.stake>0 ? `<br><span class="muted">Kelly: ${kBTTS.stake.toFixed(0)} kr (edge ${kBTTS.edge.toFixed(2)}%)</span>` : ""}</p>
+        <h4>🤖 Explainable</h4>
+        <p>${explainText}</p>
+        ${bets.length
+          ? `<h4>🎯 Förslag</h4>${bets.map(b => `<p class="pick">• ${b.name} @${b.odds} → ${b.stake} kr (edge ${b.edge}%, p=${b.prob}%)</p>`).join("")}`
+          : `<p class="muted">Inga spel passerade filtret.</p>`}
+      `;
+    }
+
+    function recalcAll(){
+      document.querySelectorAll('.match-card').forEach(card => {
+        calcMatch(card.dataset.matchId);
+      });
+    }
+
+    // starta med två kort
+    addMatch({title: "Allsvenskan – Häcken vs Malmö", minute: 63, homeGoals: 1, awayGoals: 1});
+    addMatch({
+      title: "Championship – Leeds",
+      minute: 72,
+      homeGoals: 0,
+      awayGoals: 0,
+      homeXgOpen: 0.55,
+      homeXgSet: 0.15,
+      awayXgOpen: 0.40,
+      awayXgSet: 0.10
+    });
+  </script>
+</body>
+</html>
